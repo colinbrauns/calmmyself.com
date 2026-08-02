@@ -1819,7 +1819,10 @@ export default function HomePage() {
                   About
                 </a>
                 <span>·</span>
-                <a href="/privacy" className="text-xs transition-colors">
+                <a
+                  href="/about#privacy"
+                  className="text-xs transition-colors"
+                >
                   Privacy
                 </a>
               </div>

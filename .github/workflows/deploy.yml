@@ -67,34 +67,37 @@ jobs:
           username: col
           key: ${{ secrets.LINODE_SSH_PRIVATE_KEY }}
           script: |
+            set -euo pipefail
+
             # Set up application directory
             mkdir -p /home/col/srv/apps/calmmyself
             cd /home/col/srv/apps/calmmyself
 
             # Clone or pull latest code
             if [ -d ".git" ]; then
-              git pull origin master
+              git pull --ff-only origin master
             else
               git clone https://github.com/colinbrauns/calmmyself.com.git .
             fi
 
-            # Stop existing containers
-            docker-compose -f docker-compose.prod.yml down 2>/dev/null || true
+            # Refuse to deploy anything other than the commit that triggered this run
+            test "$(git rev-parse HEAD)" = "${{ github.sha }}"
 
-            # Build and start new containers
-            docker-compose -f docker-compose.prod.yml up -d --build
+            # Build while the current container remains available, then replace it
+            docker compose -f docker-compose.prod.yml build
+            docker compose -f docker-compose.prod.yml up -d --remove-orphans
 
-            # Clean up old Docker images
-            docker image prune -f
-
-            # Wait for health check
+            # Wait for the new container health check
             echo "⏳ Waiting for application to be healthy..."
-            timeout 120 bash -c 'until docker-compose -f docker-compose.prod.yml ps | grep "healthy"; do sleep 5; done' || {
+            timeout 120 bash -c 'until [ "$(docker inspect --format="{{.State.Health.Status}}" calmmyself-app 2>/dev/null)" = "healthy" ]; do sleep 5; done' || {
               echo "❌ Health check failed!"
-              docker-compose -f docker-compose.prod.yml logs
+              docker compose -f docker-compose.prod.yml logs --tail=200
               exit 1
             }
 
+            # Clean up old Docker images only after the replacement is healthy
+            docker image prune -f
+
             echo "✅ Docker deployment completed successfully!"
             echo "🐳 Container status:"
-            docker-compose -f docker-compose.prod.yml ps
+            docker compose -f docker-compose.prod.yml ps
