@@ -157,9 +157,9 @@ export default function AboutPage() {
         </div>
         <p className="leading-relaxed">
           CalmMyself collects absolutely nothing. No cookies. No analytics. No
-          tracking pixels. No accounts. Your browser stores your favorites
-          locally &mdash; that data never leaves your device. The app works
-          offline once loaded.
+          tracking pixels. No accounts. Your browser stores your favorites and
+          optional practice check-ins locally &mdash; that data never leaves
+          your device. The app works offline once loaded.
         </p>
         <p className="leading-relaxed mt-3">
           We believe mental health tools should be private by default, not by

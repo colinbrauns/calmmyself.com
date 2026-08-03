@@ -10,7 +10,8 @@ import {
   CardContent,
 } from "@/components/ui/Card";
 import { Zap, RotateCcw, CheckCircle, ArrowRight } from "lucide-react";
-import { useUsageTracking } from "@/hooks/useUsageTracking";
+import ReliefCheckIn from "@/components/ReliefCheckIn";
+import { useReliefSession } from "@/hooks/useReliefSession";
 
 interface QuickTechnique {
   id: string;
@@ -92,8 +93,8 @@ export default function QuickAccessMode() {
   const [totalTime, setTotalTime] = useState(0);
   const [startTime, setStartTime] = useState<Date | null>(null);
 
-  // Usage tracking
-  const { trackUsage } = useUsageTracking("quick-access", isActive);
+  const { startSession, completeSession, abandonSession, rateSession } =
+    useReliefSession("quick-access");
 
   const currentTech = QUICK_TECHNIQUES[currentTechnique];
   const remainingTime = 60 - totalTime;
@@ -107,25 +108,27 @@ export default function QuickAccessMode() {
     } else {
       setIsActive(false);
       setCompletedTechniques((prev) => [...prev, currentTech.id]);
+      completeSession();
     }
-  }, [currentTechnique, totalTime, currentTech]);
+  }, [completeSession, currentTechnique, totalTime, currentTech]);
 
   const skipTechnique = useCallback(() => {
     nextTechnique();
   }, [nextTechnique]);
 
   const startQuickAccess = useCallback(() => {
+    startSession();
     setCurrentTechnique(0);
     setTimeRemaining(QUICK_TECHNIQUES[0].duration);
     setIsActive(true);
     setCompletedTechniques([]);
     setTotalTime(0);
     setStartTime(new Date());
-  }, []);
+  }, [startSession]);
 
   const reset = useCallback(() => {
-    if (isActive && completedTechniques.length > 0) {
-      trackUsage(totalTime >= 45); // Consider completed if ran for 45+ seconds
+    if (isActive) {
+      abandonSession();
     }
     setCurrentTechnique(0);
     setTimeRemaining(0);
@@ -133,7 +136,7 @@ export default function QuickAccessMode() {
     setCompletedTechniques([]);
     setTotalTime(0);
     setStartTime(null);
-  }, [isActive, completedTechniques.length, totalTime, trackUsage]);
+  }, [abandonSession, isActive]);
 
   useEffect(() => {
     let interval: NodeJS.Timeout | null = null;
@@ -148,6 +151,7 @@ export default function QuickAccessMode() {
             if (elapsed >= 60) {
               setIsActive(false);
               setCompletedTechniques((prev) => [...prev, currentTech.id]);
+              completeSession();
               return 0;
             }
             nextTechnique();
@@ -163,7 +167,14 @@ export default function QuickAccessMode() {
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [isActive, startTime, nextTechnique, currentTechnique, currentTech]);
+  }, [
+    completeSession,
+    currentTech,
+    currentTechnique,
+    isActive,
+    nextTechnique,
+    startTime,
+  ]);
 
   const getTypeColor = (type: string) => {
     switch (type) {
@@ -214,6 +225,10 @@ export default function QuickAccessMode() {
             </p>
           </div>
 
+          <div className="mb-6">
+            <ReliefCheckIn onSelect={rateSession} />
+          </div>
+
           <div className="space-y-3">
             <Button
               onClick={startQuickAccess}
@@ -229,7 +244,7 @@ export default function QuickAccessMode() {
               size="lg"
               className="w-full"
             >
-              Back to Main Menu
+              Reset Quick Mode
             </Button>
           </div>
         </CardContent>

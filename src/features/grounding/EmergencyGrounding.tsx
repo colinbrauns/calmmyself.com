@@ -2,6 +2,8 @@
 
 import { useState, useCallback, useEffect } from "react";
 import { Button } from "@/components/ui/Button";
+import ReliefCheckIn from "@/components/ReliefCheckIn";
+import { useReliefSession } from "@/hooks/useReliefSession";
 import {
   Card,
   CardHeader,
@@ -100,6 +102,8 @@ export default function EmergencyGrounding() {
   const [isActive, setIsActive] = useState(false);
   const [isComplete, setIsComplete] = useState(false);
   const [showCrisisResources, setShowCrisisResources] = useState(false);
+  const { startSession, completeSession, abandonSession, rateSession } =
+    useReliefSession("emergency-grounding");
 
   const currentStepData = EMERGENCY_STEPS[currentStep];
 
@@ -111,23 +115,36 @@ export default function EmergencyGrounding() {
     } else {
       setIsComplete(true);
       setIsActive(false);
+      completeSession();
     }
-  }, [currentStep]);
+  }, [completeSession, currentStep]);
 
   const startProtocol = useCallback(() => {
+    startSession();
     setCurrentStep(0);
     setTimeRemaining(EMERGENCY_STEPS[0].duration);
     setIsActive(true);
     setIsComplete(false);
-  }, []);
+  }, [startSession]);
 
   const reset = useCallback(() => {
+    if (isActive) {
+      abandonSession();
+    }
     setCurrentStep(0);
     setTimeRemaining(0);
     setIsActive(false);
     setIsComplete(false);
     setShowCrisisResources(false);
-  }, []);
+  }, [abandonSession, isActive]);
+
+  const openCrisisResources = useCallback(() => {
+    if (isActive) {
+      abandonSession();
+      setIsActive(false);
+    }
+    setShowCrisisResources(true);
+  }, [abandonSession, isActive]);
 
   useEffect(() => {
     let interval: NodeJS.Timeout | null = null;
@@ -248,17 +265,21 @@ export default function EmergencyGrounding() {
             moment to notice how you&rsquo;re feeling now. You are safe.
           </p>
 
+          <div className="mb-6">
+            <ReliefCheckIn onSelect={rateSession} />
+          </div>
+
           <div className="space-y-3">
             <Button
-              onClick={reset}
+              onClick={startProtocol}
               variant="grounding"
               size="lg"
               className="w-full"
             >
-              I&rsquo;m Feeling Better
+              Try Grounding Again
             </Button>
             <Button
-              onClick={() => setShowCrisisResources(true)}
+              onClick={openCrisisResources}
               variant="outline"
               size="lg"
               className="w-full"
@@ -317,7 +338,7 @@ export default function EmergencyGrounding() {
             </Button>
 
             <Button
-              onClick={() => setShowCrisisResources(true)}
+              onClick={openCrisisResources}
               variant="outline"
               size="lg"
               className="w-full border-red-300 hover:bg-red-50"
@@ -386,7 +407,7 @@ export default function EmergencyGrounding() {
         {/* Controls */}
         <div className="flex justify-center space-x-3">
           <Button
-            onClick={() => setIsActive(false)}
+            onClick={reset}
             variant="outline"
             size="lg"
             className="flex items-center space-x-2"
@@ -396,7 +417,7 @@ export default function EmergencyGrounding() {
           </Button>
 
           <Button
-            onClick={() => setShowCrisisResources(true)}
+            onClick={openCrisisResources}
             variant="outline"
             size="lg"
             className="flex items-center space-x-2 border-red-300 hover:bg-red-50"
