@@ -3,11 +3,15 @@
  * Uses local storage to track usage patterns and provide smart suggestions
  */
 
+export type ReliefOutcome = "better" | "a-little" | "not-yet";
+
 export interface ToolUsage {
+  id: string;
   toolId: string;
   timestamp: number;
   duration: number;
   completed: boolean;
+  outcome?: ReliefOutcome;
   timeOfDay: "morning" | "afternoon" | "evening" | "night";
   dayOfWeek: number; // 0-6, Sunday = 0
 }
@@ -17,6 +21,9 @@ export interface ToolStats {
   totalUses: number;
   averageDuration: number;
   completionRate: number;
+  ratedSessions: number;
+  reliefScore: number;
+  lastOutcome?: ReliefOutcome;
   lastUsed: number;
   preferredTimes: string[];
   effectivenessScore: number;
@@ -98,12 +105,23 @@ class RecommendationEngine {
     return "night";
   }
 
-  static recordUsage(toolId: string, duration: number, completed: boolean) {
+  private static createSessionId(toolId: string): string {
+    return `${toolId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+  }
+
+  static recordUsage(
+    toolId: string,
+    duration: number,
+    completed: boolean,
+    outcome?: ReliefOutcome,
+  ): string {
     const usage: ToolUsage = {
+      id: this.createSessionId(toolId),
       toolId,
       timestamp: Date.now(),
       duration,
       completed,
+      outcome,
       timeOfDay: this.getTimeOfDay(),
       dayOfWeek: new Date().getDay(),
     };
@@ -118,6 +136,23 @@ class RecommendationEngine {
 
     localStorage.setItem(this.STORAGE_KEY, JSON.stringify(existingUsage));
     this.updateStats();
+
+    return usage.id;
+  }
+
+  static updateUsageOutcome(
+    sessionId: string,
+    outcome: ReliefOutcome,
+  ): boolean {
+    const usage = this.getUsageHistory();
+    const session = usage.find((entry) => entry.id === sessionId);
+
+    if (!session || !session.completed) return false;
+
+    session.outcome = outcome;
+    localStorage.setItem(this.STORAGE_KEY, JSON.stringify(usage));
+    this.updateStats();
+    return true;
   }
 
   static getUsageHistory(): ToolUsage[] {
@@ -140,6 +175,8 @@ class RecommendationEngine {
         totalUses: 0,
         averageDuration: 0,
         completionRate: 0,
+        ratedSessions: 0,
+        reliefScore: 0,
         lastUsed: 0,
         preferredTimes: [],
         effectivenessScore: 0,
@@ -147,7 +184,11 @@ class RecommendationEngine {
 
       existing.totalUses++;
       existing.averageDuration =
-        (existing.averageDuration + entry.duration) / existing.totalUses;
+        (existing.averageDuration * (existing.totalUses - 1) + entry.duration) /
+        existing.totalUses;
+      if (entry.timestamp >= existing.lastUsed && entry.outcome) {
+        existing.lastOutcome = entry.outcome;
+      }
       existing.lastUsed = Math.max(existing.lastUsed, entry.timestamp);
 
       statsMap.set(entry.toolId, existing);
@@ -159,11 +200,35 @@ class RecommendationEngine {
       const completed = toolUsage.filter((u) => u.completed).length;
       stats.completionRate = completed / toolUsage.length;
 
-      // Effectiveness score based on completion rate, recent usage, and frequency
+      const ratedUsage = toolUsage.filter(
+        (entry): entry is ToolUsage & { outcome: ReliefOutcome } =>
+          entry.outcome !== undefined,
+      );
+      stats.ratedSessions = ratedUsage.length;
+      stats.reliefScore =
+        ratedUsage.length === 0
+          ? 0
+          : ratedUsage.reduce((sum, entry) => {
+              const outcomeScore = {
+                better: 1,
+                "a-little": 0.6,
+                "not-yet": 0,
+              }[entry.outcome];
+              return sum + outcomeScore;
+            }, 0) / ratedUsage.length;
+
+      // User-reported relief is the strongest signal. Completion is useful, but
+      // it does not prove that a practice helped.
       const recencyBonus = this.isRecentlyUsed(stats.lastUsed) ? 0.2 : 0;
       const frequencyScore = Math.min(stats.totalUses / 10, 1); // Max score at 10+ uses
       stats.effectivenessScore =
-        stats.completionRate * 0.6 + frequencyScore * 0.2 + recencyBonus;
+        stats.ratedSessions > 0
+          ? stats.reliefScore * 0.8 +
+            stats.completionRate * 0.1 +
+            frequencyScore * 0.1
+          : stats.completionRate * 0.7 +
+            frequencyScore * 0.2 +
+            recencyBonus * 0.5;
 
       // Calculate preferred times
       const timeUsage = toolUsage.reduce(
@@ -189,7 +254,12 @@ class RecommendationEngine {
   static getToolStats(): ToolStats[] {
     try {
       const data = localStorage.getItem(this.STATS_KEY);
-      return data ? JSON.parse(data) : [];
+      const parsed = data ? (JSON.parse(data) as ToolStats[]) : [];
+      return parsed.map((stats) => ({
+        ...stats,
+        ratedSessions: stats.ratedSessions ?? 0,
+        reliefScore: stats.reliefScore ?? 0,
+      }));
     } catch {
       return [];
     }
@@ -223,8 +293,14 @@ class RecommendationEngine {
       // Base score from historical effectiveness
       if (toolStats && toolStats.totalUses > 0) {
         score += toolStats.effectivenessScore * 50;
-        if (toolStats.completionRate > 0.7) {
-          reasons.push("high completion rate");
+        if (toolStats.lastOutcome === "better") {
+          score += 20;
+          reasons.push("helped you before");
+        } else if (toolStats.lastOutcome === "a-little") {
+          score += 8;
+          reasons.push("helped a little before");
+        } else if (toolStats.lastOutcome === "not-yet") {
+          score -= 30;
         }
       } else {
         // New user bonus for essential tools
@@ -321,9 +397,9 @@ class RecommendationEngine {
     const completedSessions = usage.filter((u) => u.completed).length;
     const completionRate = completedSessions / totalSessions;
 
-    const mostUsedTool = stats.reduce((prev, current) =>
-      prev.totalUses > current.totalUses ? prev : current,
-    );
+    const mostHelpfulTool = stats
+      .filter((toolStats) => toolStats.ratedSessions > 0)
+      .sort((a, b) => b.reliefScore - a.reliefScore)[0];
 
     const currentTime = this.getTimeOfDay();
     const timeUsage = usage.filter((u) => u.timeOfDay === currentTime).length;
@@ -331,16 +407,16 @@ class RecommendationEngine {
 
     const insights = [];
 
+    if (mostHelpfulTool && mostHelpfulTool.reliefScore >= 0.6) {
+      insights.push(
+        `${mostHelpfulTool.toolId.split("-").join(" ")} has helped you recently`,
+      );
+    }
+
     if (completionRate > 0.8) {
       insights.push("You have excellent follow-through! ✨");
     } else if (completionRate > 0.6) {
       insights.push("You're building good habits! 💪");
-    }
-
-    if (mostUsedTool && mostUsedTool.totalUses > 3) {
-      insights.push(
-        `${mostUsedTool.toolId.replace("-", " ")} seems to work well for you`,
-      );
     }
 
     if (timePreference) {

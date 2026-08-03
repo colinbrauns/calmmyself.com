@@ -1,8 +1,12 @@
 "use client";
 
 import { motion } from "framer-motion";
+import { Wind } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import ReliefCheckIn from "@/components/ReliefCheckIn";
 import ShareInline from "@/components/ShareInline";
 import { useBreathPattern } from "@/hooks/useBreathPattern";
+import { useReliefSession } from "@/hooks/useReliefSession";
 import {
   EvidenceNote,
   PhaseReadout,
@@ -165,9 +169,59 @@ function DoublePulseVisual({
 }
 
 export default function PhysiologicalSigh() {
+  const reliefSession = useReliefSession("physiological-sigh");
   const breath = useBreathPattern<BreathingPhase>({
     pattern: PATTERN,
+    maxCycles: 3,
+    onComplete: reliefSession.completeSession,
   });
+
+  const toggle = () => {
+    if (breath.status === "idle" || breath.status === "complete") {
+      reliefSession.startSession();
+    }
+    breath.toggle();
+  };
+
+  const reset = () => {
+    if (breath.isRunning || breath.isPaused) {
+      reliefSession.abandonSession();
+    }
+    breath.reset();
+  };
+
+  const practiceAgain = () => {
+    reliefSession.startSession();
+    breath.start();
+  };
+
+  if (breath.isComplete) {
+    return (
+      <ToolCard>
+        <ToolBody className="py-10 text-center">
+          <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-sky-100 dark:bg-sky-950/50">
+            <Wind className="h-10 w-10" />
+          </div>
+          <div>
+            <h2 className="mb-2 text-2xl font-semibold">
+              Three calming cycles complete
+            </h2>
+            <p className="text-sm leading-relaxed">
+              Pause for a moment and notice whether anything shifted.
+            </p>
+          </div>
+          <ReliefCheckIn onSelect={reliefSession.rateSession} />
+          <Button onClick={practiceAgain} variant="calm" size="lg">
+            Do Three More
+          </Button>
+          <ShareInline
+            title="Physiological Sigh"
+            text="Use the physiological sigh on CalmMyself"
+          />
+        </ToolBody>
+      </ToolCard>
+    );
+  }
 
   return (
     <ToolCard>
@@ -207,8 +261,8 @@ export default function PhysiologicalSigh() {
         <ToolControls
           isRunning={breath.isRunning}
           isPaused={breath.isPaused}
-          onToggle={breath.toggle}
-          onReset={breath.reset}
+          onToggle={toggle}
+          onReset={reset}
         />
       </ToolBody>
       <ToolFooter>
